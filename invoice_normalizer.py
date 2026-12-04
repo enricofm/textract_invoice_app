@@ -6,8 +6,8 @@ Returns standardized JSON with confidence levels and raw snippets for auditing.
 """
 
 import re
-from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Tuple, Any
+from datetime import datetime
+from typing import Dict, List, Optional, Tuple
 
 
 class InvoiceNormalizer:
@@ -62,7 +62,7 @@ class InvoiceNormalizer:
         Main normalization function
         
         Args:
-            input_data: Dictionary with arquivo_id, arquivo_nome, ocr_json, raw_text
+            input_data: Dictionary with arquivo_id, arquivo_nome, ocr_json
             
         Returns:
             Normalized invoice JSON
@@ -73,7 +73,6 @@ class InvoiceNormalizer:
         arquivo_id = input_data.get('arquivo_id', '')
         arquivo_nome = input_data.get('arquivo_nome', '')
         ocr_json = input_data.get('ocr_json', {})
-        raw_text = input_data.get('raw_text', '')
         
         # Extract summary fields from Textract
         summary_fields = ocr_json.get('summary_fields', [])
@@ -133,18 +132,7 @@ class InvoiceNormalizer:
                 self.warnings.append(f"Erro ao calcular dias de faturamento: {str(e)}")
         
         # Extract consumption data
-        leitura_ant, leitura_atu, consumo = self._extract_consumo_data(field_map, line_items, tables)
-        result['leitura_anterior'] = leitura_ant
-        result['leitura_atual'] = leitura_atu
-        result['consumo_kwh'] = consumo
-        
-        # Validate consumption calculation
-        if leitura_ant is not None and leitura_atu is not None:
-            calculated_consumo = leitura_atu - leitura_ant
-            if calculated_consumo < 0:
-                self.warnings.append(f"Consumo calculado negativo: {calculated_consumo} kWh")
-            elif consumo and abs(calculated_consumo - consumo) > 1:
-                self.warnings.append(f"Divergência entre consumo informado ({consumo}) e calculado ({calculated_consumo})")
+        result['consumo_kwh'] = self._extract_consumo_data(line_items, tables)
         
         # Extract component details
         result['detalhe_componentes'] = self._extract_componentes(field_map, line_items, tables)
@@ -351,10 +339,8 @@ class InvoiceNormalizer:
         
         return data_inicio, data_fim
 
-    def _extract_consumo_data(self, field_map: Dict, line_items: List, tables: List) -> Tuple[Optional[float], Optional[float], Optional[float]]:
-        """Extract consumption data (previous reading, current reading, consumption)"""
-        leitura_anterior = None
-        leitura_atual = None
+    def _extract_consumo_data(self, line_items: List, tables: List) -> Optional[float]:
+        """Extract consumption in kWh"""
         consumo_kwh = None
         consumo_ponta = 0
         consumo_fora_ponta = 0
@@ -446,7 +432,7 @@ class InvoiceNormalizer:
         if consumo_kwh is None:
             self.warnings.append("Consumo em kWh não encontrado")
         
-        return leitura_anterior, leitura_atual, consumo_kwh
+        return consumo_kwh
 
     def _extract_from_generic_table(self, table: List, energy_keywords: List, 
                                      ponta_keywords: List, fora_ponta_keywords: List,
@@ -967,17 +953,6 @@ class InvoiceNormalizer:
         except ValueError:
             return None
 
-    def _extract_numbers(self, text: str) -> List[float]:
-        """Extract all numbers from text"""
-        numbers = []
-        # Find all number patterns
-        patterns = re.findall(r'[\d.,]+', text)
-        for pattern in patterns:
-            num = self._parse_number(pattern)
-            if num is not None:
-                numbers.append(num)
-        return numbers
-
     def _calculate_confidence(self, result: Dict, field_map: Dict) -> str:
         """Calculate overall confidence level"""
         # Count how many critical fields were extracted
@@ -1008,7 +983,7 @@ def normalize_invoice_from_json(input_data: Dict) -> Dict:
     Convenience function to normalize invoice data
     
     Args:
-        input_data: Dictionary with arquivo_id, arquivo_nome, ocr_json, raw_text
+        input_data: Dictionary with arquivo_id, arquivo_nome, ocr_json
         
     Returns:
         Normalized invoice JSON

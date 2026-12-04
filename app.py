@@ -3,7 +3,7 @@ import os
 import boto3
 from werkzeug.utils import secure_filename
 import json
-from ocr import extract_expense_data, extract_complete_invoice_data
+from ocr import extract_complete_invoice_data
 from invoice_normalizer import normalize_invoice_from_json
 from datetime import datetime
 from uuid import uuid4
@@ -71,8 +71,7 @@ def upload_file():
             input_data = {
                 'arquivo_id': arquivo_id,
                 'arquivo_nome': filename,
-                'ocr_json': ocr_data,
-                'raw_text': ocr_data.get('raw_text', '')
+                'ocr_json': ocr_data
             }
             
             normalized_data = normalize_invoice_from_json(input_data)
@@ -120,8 +119,6 @@ def download_file(filename):
 def clear_data():
     """Clear all uploaded files and extracted data"""
     try:
-        import shutil
-        
         deleted_files = {
             'uploads': 0,
             'output': 0
@@ -167,7 +164,6 @@ def graficos():
 def dados_graficos():
     try:
         from pathlib import Path
-        from datetime import datetime
         
         # Load normalized invoices
         output_folder = Path('output')
@@ -187,30 +183,6 @@ def dados_graficos():
                         faturas.append(data)
             except Exception:
                 continue
-        
-        # If no normalized files, process existing JSONs
-        if not faturas:
-            for json_file in output_folder.glob('*.json'):
-                if '_normalized' in json_file.name or '_ocr' in json_file.name:
-                    continue
-                
-                try:
-                    with open(json_file, 'r', encoding='utf-8') as f:
-                        ocr_data = json.load(f)
-                    
-                    result = normalize_invoice_from_json({
-                        'arquivo_nome': json_file.name,
-                        'ocr_json': ocr_data
-                    })
-                    
-                    consumo = result.get('consumo_kwh')
-                    valor = result.get('valor_total')
-                    
-                    # Accept if has data_fim (date) regardless of values
-                    if result.get('data_fim') or consumo is not None or valor is not None:
-                        faturas.append(result)
-                except Exception:
-                    continue
         
         if not faturas:
             return jsonify({
