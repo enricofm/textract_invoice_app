@@ -180,15 +180,6 @@ def dados_graficos():
                     consumo = data.get('consumo_kwh')
                     valor = data.get('valor_total')
                     
-                    # Try to extract from outros if main fields are None or 0
-                    if not valor:  # Covers None, 0, 0.0
-                        outros = data.get('detalhe_componentes', {}).get('outros', [])
-                        if outros and len(outros) > 0:
-                            # Use the first value as total (usually the most recent month)
-                            valor = outros[0].get('valor')
-                            if valor:
-                                data['valor_total'] = valor
-                    
                     # Accept if has data_fim (date) regardless of values
                     if data.get('data_fim') or consumo is not None or valor is not None:
                         faturas.append(data)
@@ -212,14 +203,6 @@ def dados_graficos():
                     
                     consumo = result.get('consumo_kwh')
                     valor = result.get('valor_total')
-                    
-                    # Try to extract from outros if main fields are None or 0
-                    if not valor:  # Covers None, 0, 0.0
-                        outros = result.get('detalhe_componentes', {}).get('outros', [])
-                        if outros and len(outros) > 0:
-                            valor = outros[0].get('valor')
-                            if valor:
-                                result['valor_total'] = valor
                     
                     # Accept if has data_fim (date) regardless of values
                     if result.get('data_fim') or consumo is not None or valor is not None:
