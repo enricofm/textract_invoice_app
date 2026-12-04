@@ -6,6 +6,7 @@ import json
 from ocr import extract_expense_data, extract_complete_invoice_data
 from invoice_normalizer import normalize_invoice_from_json
 from datetime import datetime
+from uuid import uuid4
 
 app = Flask(__name__)
 
@@ -44,7 +45,8 @@ def upload_file():
         # Save the file
         filename = secure_filename(file.filename)
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        arquivo_id = f"{timestamp}_{filename}"
+        arquivo_id = f"{timestamp}_{uuid4().hex[:8]}_{filename}"
+        base_name = os.path.splitext(arquivo_id)[0]
         filepath = os.path.join(app.config['UPLOAD_FOLDER'], arquivo_id)
         file.save(filepath)
         
@@ -58,7 +60,7 @@ def upload_file():
             ocr_data = extract_complete_invoice_data(client, filepath)
             
             # Save raw OCR data
-            ocr_filename = arquivo_id.replace('.pdf', '_ocr.json')
+            ocr_filename = f"{base_name}_ocr.json"
             ocr_path = os.path.join('output', ocr_filename)
             os.makedirs('output', exist_ok=True)
             
@@ -76,7 +78,7 @@ def upload_file():
             normalized_data = normalize_invoice_from_json(input_data)
             
             # Save normalized data
-            normalized_filename = arquivo_id.replace('.pdf', '_normalized.json')
+            normalized_filename = f"{base_name}_normalized.json"
             normalized_path = os.path.join('output', normalized_filename)
             
             with open(normalized_path, 'w', encoding='utf-8') as f:

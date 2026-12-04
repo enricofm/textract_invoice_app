@@ -439,7 +439,7 @@ def extract_complete_invoice_data(client, document_path):
                     print(f"Error processing page {page_num}: {page_error}")
                     continue
         else:
-            print(f"Expense analysis error: {e}")
+            raise
     
     # Extract tables (only if not already extracted page-by-page)
     if not result['tables']:
