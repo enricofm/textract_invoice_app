@@ -48,18 +48,8 @@ def upload_file():
         filepath = os.path.join(app.config['UPLOAD_FOLDER'], arquivo_id)
         file.save(filepath)
         
-        # Get AWS credentials
-        aws_profile = request.form.get('aws_profile', 'default')
-        aws_region = request.form.get('aws_region', 'us-east-1')
-        
-        # Initialize AWS Textract client
         try:
-            if aws_profile and aws_profile != 'default':
-                session = boto3.Session(profile_name=aws_profile)
-            else:
-                session = boto3.Session()
-            
-            client = session.client('textract', region_name=aws_region)
+            client = boto3.client('textract', region_name=os.environ.get('AWS_REGION', 'us-east-1'))
         except Exception as e:
             return jsonify({'error': f'AWS configuration error: {str(e)}'}), 500
         
@@ -340,4 +330,4 @@ def dados_graficos():
         return jsonify({'error': f'Erro ao carregar dados: {str(e)}'}), 500
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    app.run(debug=os.environ.get('FLASK_DEBUG') == '1', host='127.0.0.1', port=5000)

@@ -442,8 +442,6 @@
 
             const formData = new FormData();
             formData.append('file', selectedPdfFile);
-            formData.append('aws_profile', 'default');
-            formData.append('aws_region', 'us-east-1');
 
             uploadBtn.disabled = true;
             loading.style.display = 'block';
@@ -473,6 +471,12 @@
             }
         });
 
+        function esc(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
         function displayResults(data) {
             const summaryFields = document.getElementById('summaryFields');
             const lineItems = document.getElementById('lineItems');
@@ -482,9 +486,9 @@
                     const fieldDiv = document.createElement('div');
                     fieldDiv.className = 'field-group';
                     fieldDiv.innerHTML = `
-                        <div class="field-label">${field.label || 'Unknown'}</div>
+                        <div class="field-label">${esc(field.label || 'Unknown')}</div>
                         <div class="field-value">
-                            ${field.value || 'N/A'}
+                            ${esc(field.value || 'N/A')}
                             <span class="confidence">(${Math.round(field.value_confidence || 0)}% confidence)</span>
                         </div>
                     `;
@@ -503,7 +507,7 @@
                     let itemHtml = `<strong>Item ${index + 1}</strong><br>`;
 
                     for (const [key, value] of Object.entries(item)) {
-                        itemHtml += `<div style="margin-top: 5px;"><strong>${key}:</strong> ${value}</div>`;
+                        itemHtml += `<div style="margin-top: 5px;"><strong>${esc(key)}:</strong> ${esc(value)}</div>`;
                     }
 
                     itemDiv.innerHTML = itemHtml;
