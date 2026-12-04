@@ -6,8 +6,8 @@ Returns standardized JSON with confidence levels and raw snippets for auditing.
 """
 
 import re
-from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Tuple, Any
+from datetime import datetime
+from typing import Dict, List, Optional, Tuple
 
 
 class InvoiceNormalizer:
@@ -62,7 +62,7 @@ class InvoiceNormalizer:
         Main normalization function
         
         Args:
-            input_data: Dictionary with arquivo_id, arquivo_nome, ocr_json, raw_text
+            input_data: Dictionary with arquivo_id, arquivo_nome, ocr_json
             
         Returns:
             Normalized invoice JSON
@@ -73,7 +73,6 @@ class InvoiceNormalizer:
         arquivo_id = input_data.get('arquivo_id', '')
         arquivo_nome = input_data.get('arquivo_nome', '')
         ocr_json = input_data.get('ocr_json', {})
-        raw_text = input_data.get('raw_text', '')
         
         # Extract summary fields from Textract
         summary_fields = ocr_json.get('summary_fields', [])
@@ -133,18 +132,7 @@ class InvoiceNormalizer:
                 self.warnings.append(f"Erro ao calcular dias de faturamento: {str(e)}")
         
         # Extract consumption data
-        leitura_ant, leitura_atu, consumo = self._extract_consumo_data(field_map, line_items, tables)
-        result['leitura_anterior'] = leitura_ant
-        result['leitura_atual'] = leitura_atu
-        result['consumo_kwh'] = consumo
-        
-        # Validate consumption calculation
-        if leitura_ant is not None and leitura_atu is not None:
-            calculated_consumo = leitura_atu - leitura_ant
-            if calculated_consumo < 0:
-                self.warnings.append(f"Consumo calculado negativo: {calculated_consumo} kWh")
-            elif consumo and abs(calculated_consumo - consumo) > 1:
-                self.warnings.append(f"Divergência entre consumo informado ({consumo}) e calculado ({calculated_consumo})")
+        result['consumo_kwh'] = self._extract_consumo_data(line_items, tables)
         
         # Extract component details
         result['detalhe_componentes'] = self._extract_componentes(field_map, line_items, tables)
@@ -191,11 +179,11 @@ class InvoiceNormalizer:
     def _find_field(self, field_map: Dict, keywords: List[str]) -> Optional[Tuple[str, float]]:
         """Find a field by matching keywords (partial match, prioritizing exact matches)"""
         # First pass: try exact matches
-        for label, data in field_map.items():
-            label_normalized = label.upper()
+        for keyword in keywords:
+            keyword_normalized = keyword.upper()
             
-            for keyword in keywords:
-                keyword_normalized = keyword.upper()
+            for label, data in field_map.items():
+                label_normalized = label.upper()
                 # Check for exact match
                 if label_normalized == keyword_normalized:
                     original_label = data.get('original_label', label)
@@ -207,11 +195,11 @@ class InvoiceNormalizer:
                     return data['value'], data['value_confidence']
         
         # Second pass: try partial matches (keyword in label)
-        for label, data in field_map.items():
-            label_normalized = label.upper()
+        for keyword in keywords:
+            keyword_normalized = keyword.upper()
             
-            for keyword in keywords:
-                keyword_normalized = keyword.upper()
+            for label, data in field_map.items():
+                label_normalized = label.upper()
                 # Check if keyword is in label (partial match)
                 if keyword_normalized in label_normalized:
                     original_label = data.get('original_label', label)
@@ -351,10 +339,8 @@ class InvoiceNormalizer:
         
         return data_inicio, data_fim
 
-    def _extract_consumo_data(self, field_map: Dict, line_items: List, tables: List) -> Tuple[Optional[float], Optional[float], Optional[float]]:
-        """Extract consumption data (previous reading, current reading, consumption)"""
-        leitura_anterior = None
-        leitura_atual = None
+    def _extract_consumo_data(self, line_items: List, tables: List) -> Optional[float]:
+        """Extract consumption in kWh"""
         consumo_kwh = None
         consumo_ponta = 0
         consumo_fora_ponta = 0
@@ -446,7 +432,7 @@ class InvoiceNormalizer:
         if consumo_kwh is None:
             self.warnings.append("Consumo em kWh não encontrado")
         
-        return leitura_anterior, leitura_atual, consumo_kwh
+        return consumo_kwh
 
     def _extract_from_generic_table(self, table: List, energy_keywords: List, 
                                      ponta_keywords: List, fora_ponta_keywords: List,
@@ -517,9 +503,7 @@ class InvoiceNormalizer:
             return None
         
         # Extract consumption from rows
-        ponta = 0
-        fora_ponta = 0
-        total = 0
+        buckets = {'ponta': set(), 'fora_ponta': set(), 'total': set()}
         snippets = []
         
         for row in table[1:]:
@@ -565,12 +549,10 @@ class InvoiceNormalizer:
                 is_fora_ponta = any(kw in desc for kw in fora_ponta_keywords)
                 is_ponta = any(kw in desc for kw in ponta_keywords) and not is_fora_ponta
                 
-                if is_ponta:
-                    ponta += value
-                elif is_fora_ponta:
-                    fora_ponta += value
-                else:
-                    total += value
+                bucket = buckets['ponta' if is_ponta else 'fora_ponta' if is_fora_ponta else 'total']
+                if value in bucket:
+                    continue
+                bucket.add(value)
                 
                 snippets.append({
                     'campo': 'consumo_generico',
@@ -581,7 +563,7 @@ class InvoiceNormalizer:
             except Exception:
                 continue
         
-        # Return results if any consumption was found
+        ponta, fora_ponta, total = (sum(buckets[k]) for k in ('ponta', 'fora_ponta', 'total'))
         if ponta > 0 or fora_ponta > 0 or total > 0:
             return {
                 'ponta': round(ponta, 3),
@@ -673,6 +655,8 @@ class InvoiceNormalizer:
         
         # Search in tables for component details
         for table in tables:
+            header_row_idx = 0
+            value_col_idx = -1
             # Check if this table has tax columns
             if len(table) > 1:
                 # Check if first row is empty (header might be in row 1)
@@ -935,16 +919,12 @@ class InvoiceNormalizer:
         if not value_str:
             return None
         
-        # Remove currency symbols and spaces
         value_str = re.sub(r'[R$\s]', '', value_str)
-        
-        # Replace Brazilian decimal format (1.234,56 -> 1234.56)
-        value_str = value_str.replace('.', '').replace(',', '.')
-        
-        try:
-            return float(value_str)
-        except ValueError:
+        if value_str.endswith('-'):
+            value_str = '-' + value_str[:-1]
+        if not re.fullmatch(r'-?[\d.,]+', value_str):
             return None
+        return self._parse_number(value_str)
 
     def _parse_number(self, value_str: str) -> Optional[float]:
         """Parse number from string"""
@@ -972,17 +952,6 @@ class InvoiceNormalizer:
             return float(value_str)
         except ValueError:
             return None
-
-    def _extract_numbers(self, text: str) -> List[float]:
-        """Extract all numbers from text"""
-        numbers = []
-        # Find all number patterns
-        patterns = re.findall(r'[\d.,]+', text)
-        for pattern in patterns:
-            num = self._parse_number(pattern)
-            if num is not None:
-                numbers.append(num)
-        return numbers
 
     def _calculate_confidence(self, result: Dict, field_map: Dict) -> str:
         """Calculate overall confidence level"""
@@ -1014,7 +983,7 @@ def normalize_invoice_from_json(input_data: Dict) -> Dict:
     Convenience function to normalize invoice data
     
     Args:
-        input_data: Dictionary with arquivo_id, arquivo_nome, ocr_json, raw_text
+        input_data: Dictionary with arquivo_id, arquivo_nome, ocr_json
         
     Returns:
         Normalized invoice JSON

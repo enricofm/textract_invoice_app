@@ -3,9 +3,10 @@ import os
 import boto3
 from werkzeug.utils import secure_filename
 import json
-from ocr import extract_expense_data, extract_complete_invoice_data
+from ocr import extract_complete_invoice_data
 from invoice_normalizer import normalize_invoice_from_json
 from datetime import datetime
+from uuid import uuid4
 
 app = Flask(__name__)
 
@@ -44,22 +45,13 @@ def upload_file():
         # Save the file
         filename = secure_filename(file.filename)
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        arquivo_id = f"{timestamp}_{filename}"
+        arquivo_id = f"{timestamp}_{uuid4().hex[:8]}_{filename}"
+        base_name = os.path.splitext(arquivo_id)[0]
         filepath = os.path.join(app.config['UPLOAD_FOLDER'], arquivo_id)
         file.save(filepath)
         
-        # Get AWS credentials
-        aws_profile = request.form.get('aws_profile', 'default')
-        aws_region = request.form.get('aws_region', 'us-east-1')
-        
-        # Initialize AWS Textract client
         try:
-            if aws_profile and aws_profile != 'default':
-                session = boto3.Session(profile_name=aws_profile)
-            else:
-                session = boto3.Session()
-            
-            client = session.client('textract', region_name=aws_region)
+            client = boto3.client('textract', region_name=os.environ.get('AWS_REGION', 'us-east-1'))
         except Exception as e:
             return jsonify({'error': f'AWS configuration error: {str(e)}'}), 500
         
@@ -68,7 +60,7 @@ def upload_file():
             ocr_data = extract_complete_invoice_data(client, filepath)
             
             # Save raw OCR data
-            ocr_filename = arquivo_id.replace('.pdf', '_ocr.json')
+            ocr_filename = f"{base_name}_ocr.json"
             ocr_path = os.path.join('output', ocr_filename)
             os.makedirs('output', exist_ok=True)
             
@@ -79,14 +71,13 @@ def upload_file():
             input_data = {
                 'arquivo_id': arquivo_id,
                 'arquivo_nome': filename,
-                'ocr_json': ocr_data,
-                'raw_text': ocr_data.get('raw_text', '')
+                'ocr_json': ocr_data
             }
             
             normalized_data = normalize_invoice_from_json(input_data)
             
             # Save normalized data
-            normalized_filename = arquivo_id.replace('.pdf', '_normalized.json')
+            normalized_filename = f"{base_name}_normalized.json"
             normalized_path = os.path.join('output', normalized_filename)
             
             with open(normalized_path, 'w', encoding='utf-8') as f:
@@ -128,8 +119,6 @@ def download_file(filename):
 def clear_data():
     """Clear all uploaded files and extracted data"""
     try:
-        import shutil
-        
         deleted_files = {
             'uploads': 0,
             'output': 0
@@ -175,7 +164,6 @@ def graficos():
 def dados_graficos():
     try:
         from pathlib import Path
-        from datetime import datetime
         
         # Load normalized invoices
         output_folder = Path('output')
@@ -190,52 +178,11 @@ def dados_graficos():
                     consumo = data.get('consumo_kwh')
                     valor = data.get('valor_total')
                     
-                    # Try to extract from outros if main fields are None or 0
-                    if not valor:  # Covers None, 0, 0.0
-                        outros = data.get('detalhe_componentes', {}).get('outros', [])
-                        if outros and len(outros) > 0:
-                            # Use the first value as total (usually the most recent month)
-                            valor = outros[0].get('valor')
-                            if valor:
-                                data['valor_total'] = valor
-                    
                     # Accept if has data_fim (date) regardless of values
                     if data.get('data_fim') or consumo is not None or valor is not None:
                         faturas.append(data)
             except Exception:
                 continue
-        
-        # If no normalized files, process existing JSONs
-        if not faturas:
-            for json_file in output_folder.glob('*.json'):
-                if '_normalized' in json_file.name or '_ocr' in json_file.name:
-                    continue
-                
-                try:
-                    with open(json_file, 'r', encoding='utf-8') as f:
-                        ocr_data = json.load(f)
-                    
-                    result = normalize_invoice_from_json({
-                        'arquivo_nome': json_file.name,
-                        'ocr_json': ocr_data
-                    })
-                    
-                    consumo = result.get('consumo_kwh')
-                    valor = result.get('valor_total')
-                    
-                    # Try to extract from outros if main fields are None or 0
-                    if not valor:  # Covers None, 0, 0.0
-                        outros = result.get('detalhe_componentes', {}).get('outros', [])
-                        if outros and len(outros) > 0:
-                            valor = outros[0].get('valor')
-                            if valor:
-                                result['valor_total'] = valor
-                    
-                    # Accept if has data_fim (date) regardless of values
-                    if result.get('data_fim') or consumo is not None or valor is not None:
-                        faturas.append(result)
-                except Exception:
-                    continue
         
         if not faturas:
             return jsonify({
@@ -340,4 +287,4 @@ def dados_graficos():
         return jsonify({'error': f'Erro ao carregar dados: {str(e)}'}), 500
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    app.run(debug=os.environ.get('FLASK_DEBUG') == '1', host='127.0.0.1', port=5000)
